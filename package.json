@@ -9,14 +9,23 @@
     "start": "node dist/index.js",
     "test": "node --test"
   },
-  "keywords": ["salon", "booking", "express", "mongodb", "better-auth", "stripe"],
+  "keywords": [
+    "salon",
+    "booking",
+    "express",
+    "mongodb",
+    "better-auth",
+    "stripe"
+  ],
   "author": "SalonBook Engineering Team",
   "license": "ISC",
   "dependencies": {
     "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "express-rate-limit": "^8.7.5",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.10.1",
@@ -26,12 +35,15 @@
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
+    "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
     "@types/jsonwebtoken": "^9.0.8",
     "@types/morgan": "^1.9.9",
     "@types/node": "^22.13.4",
+    "@types/supertest": "^7.2.1",
     "mongodb-memory-server": "^10.1.4",
+    "supertest": "^7.3.2",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3"
   }

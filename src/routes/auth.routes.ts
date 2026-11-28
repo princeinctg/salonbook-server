@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   signUp,
   signIn,
+  signOut,
   googleRedirect,
   googleCallback,
   googleSignIn,
@@ -14,6 +15,8 @@ const router = Router();
 
 router.post("/signup", signUp);
 router.post("/signin", signIn);
+router.post("/signout", signOut);
+router.post("/logout", signOut);
 
 // Real Google OAuth 2.0 flow
 router.get("/google", googleRedirect);

@@ -24,6 +24,34 @@ const signinSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
+// Secure HTTP-Only Cookie Configuration
+export function setAuthCookie(res: Response, token: string): void {
+  const isProd = ENV.IS_PRODUCTION || ENV.NODE_ENV === "production";
+  res.cookie("salonbook_token", token, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? "none" : "lax",
+    maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+    path: "/",
+  });
+}
+
+export function clearAuthCookie(res: Response): void {
+  const isProd = ENV.IS_PRODUCTION || ENV.NODE_ENV === "production";
+  res.clearCookie("salonbook_token", {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? "none" : "lax",
+    path: "/",
+  });
+  res.clearCookie("token", {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? "none" : "lax",
+    path: "/",
+  });
+}
+
 export async function signUp(req: Request, res: Response): Promise<void> {
   try {
     const parseResult = signupSchema.safeParse(req.body);
@@ -66,6 +94,9 @@ export async function signUp(req: Request, res: Response): Promise<void> {
       email: newUser.email,
       role: newUser.role,
     });
+
+    // Set secure HTTP-only cookie
+    setAuthCookie(res, token);
 
     res.status(201).json({
       success: true,
@@ -130,6 +161,9 @@ export async function signIn(req: Request, res: Response): Promise<void> {
       role: user.role,
     });
 
+    // Set secure HTTP-only cookie
+    setAuthCookie(res, token);
+
     res.status(200).json({
       success: true,
       message: "Login successful",
@@ -146,6 +180,18 @@ export async function signIn(req: Request, res: Response): Promise<void> {
     });
   } catch (error: any) {
     res.status(500).json({ success: false, message: "Login error", error: error.message });
+  }
+}
+
+export async function signOut(req: Request, res: Response): Promise<void> {
+  try {
+    clearAuthCookie(res);
+    res.status(200).json({
+      success: true,
+      message: "Logged out successfully. Session invalidated.",
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: "Sign out error", error: error.message });
   }
 }
 
@@ -374,6 +420,9 @@ export async function googleCallback(req: Request, res: Response): Promise<void>
       role: user.role,
     });
 
+    // Set secure HTTP-only cookie
+    setAuthCookie(res, token);
+
     // Send each role to its own dashboard unless an explicit internal path was requested.
     const destination = resolveRedirectPath(redirectPath, user.role);
 
@@ -433,6 +482,9 @@ export async function googleSignIn(req: Request, res: Response): Promise<void> {
       email: user.email,
       role: user.role,
     });
+
+    // Set secure HTTP-only cookie
+    setAuthCookie(res, token);
 
     res.status(200).json({
       success: true,

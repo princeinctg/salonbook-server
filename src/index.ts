@@ -2,6 +2,8 @@ import express, { Request, Response, NextFunction } from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
+import cookieParser from "cookie-parser";
+import rateLimit from "express-rate-limit";
 import { ENV } from "./config/env";
 import { connectDB } from "./config/database";
 
@@ -17,6 +19,19 @@ export function createApp() {
   // Basic security and logging
   app.use(helmet());
   app.use(morgan("dev"));
+  app.use(cookieParser());
+
+  // Rate limiter for authentication routes (prevent brute force attacks)
+  const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 100, // Limit each IP to 100 auth requests per 15-minute window
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      success: false,
+      message: "Too many authentication requests from this IP. Please try again after 15 minutes.",
+    },
+  });
 
   // CORS configuration
   app.use(
@@ -64,7 +79,7 @@ export function createApp() {
   });
 
   // Mount API feature routes
-  app.use("/api/auth", authRoutes);
+  app.use("/api/auth", authLimiter, authRoutes);
   app.use("/api/services", serviceRoutes);
   app.use("/api/appointments", appointmentRoutes);
   app.use("/api/payments", paymentRoutes);

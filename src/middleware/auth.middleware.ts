@@ -14,13 +14,24 @@ declare global {
 
 export async function authenticate(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
+    let token: string | undefined;
+
+    // 1. Try Bearer header
     const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      res.status(401).json({ success: false, message: "Authentication required. Missing or invalid Bearer token." });
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      token = authHeader.split(" ")[1];
+    }
+
+    // 2. Fall back to secure HTTP-only cookie if header not provided
+    if (!token && (req as any).cookies) {
+      token = (req as any).cookies.salonbook_token || (req as any).cookies.token;
+    }
+
+    if (!token) {
+      res.status(401).json({ success: false, message: "Authentication required. Missing Bearer token or session cookie." });
       return;
     }
 
-    const token = authHeader.split(" ")[1];
     let decoded: TokenPayload;
     try {
       decoded = verifyToken(token);
