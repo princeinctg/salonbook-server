@@ -12,7 +12,7 @@ const IS_PRODUCTION = (process.env.NODE_ENV || "development") === "production";
 // Known production origins. They are only used as a safety net when a deployed
 // environment is missing a URL variable or still has a localhost value.
 const PRODUCTION_CLIENT_URL = "https://salonbook-client.vercel.app";
-const PRODUCTION_SERVER_URL = "https://salonbook-server-kniz.onrender.com";
+const PRODUCTION_SERVER_URL = "https://salonbook-server-production-21688bf6.up.railway.app";
 
 function trimTrailingSlashes(value: string): string {
   return value.replace(/\/+$/, "");
@@ -68,7 +68,7 @@ const BETTER_AUTH_URL = resolvePublicUrl(
 
 // In production the Google redirect URI MUST be the Next.js callback bridge that
 // is registered in Google Cloud Console. This deliberately ignores a stale
-// localhost or direct-API value in the Render dashboard.
+// localhost or direct-API value in the hosting dashboard.
 const GOOGLE_REDIRECT_URI = IS_PRODUCTION
   ? `${CLIENT_URL}/api/auth/callback/google`
   : process.env.GOOGLE_REDIRECT_URI?.trim() ||

@@ -117,7 +117,9 @@ if (
   const app = createApp();
   connectDB()
     .then(() => {
-      app.listen(ENV.PORT, () => {
+      // Bind all interfaces so the Railway proxy can reach the service;
+      // Railway supplies the port through process.env.PORT.
+      app.listen(ENV.PORT, "0.0.0.0", () => {
         console.log(`[SalonBook API] Server running on port ${ENV.PORT} (${ENV.NODE_ENV})`);
       });
     })
