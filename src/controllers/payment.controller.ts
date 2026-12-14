@@ -4,8 +4,13 @@ import { ENV } from "../config/env";
 import { Appointment } from "../models/appointment.model";
 import { Transaction } from "../models/transaction.model";
 
-// Initialize Stripe instance if key exists
-const stripe = ENV.STRIPE_SECRET_KEY ? new Stripe(ENV.STRIPE_SECRET_KEY, { apiVersion: "2025-01-27.acacia" as any }) : null;
+// Initialize Stripe instance if a real key exists. There is deliberately
+// no mock mode: without a real key, checkout is unavailable (503) rather
+// than simulating a payment, and the webhook rejects unsigned events.
+const stripe =
+  ENV.STRIPE_SECRET_KEY && !ENV.STRIPE_SECRET_KEY.startsWith("sk_test_mock")
+    ? new Stripe(ENV.STRIPE_SECRET_KEY, { apiVersion: "2025-01-27.acacia" as any })
+    : null;
 
 // CUSTOMER: Create Stripe Checkout Session
 export async function createCheckoutSession(req: Request, res: Response): Promise<void> {
@@ -15,6 +20,13 @@ export async function createCheckoutSession(req: Request, res: Response): Promis
       return;
     }
 
+    if (!stripe) {
+      res.status(503).json({ success: false, message: "Payments are not configured on the server." });
+      return;
+    }
+
+    // Only the appointmentId is accepted from the client. Amount, currency
+    // and payment status always come from the database record.
     const { appointmentId } = req.body;
     if (!appointmentId) {
       res.status(400).json({ success: false, message: "appointmentId is required" });
@@ -51,19 +63,6 @@ export async function createCheckoutSession(req: Request, res: Response): Promis
     const serviceName = service ? service.serviceName : "Salon Appointment";
     const amountInCents = Math.round(appointment.servicePrice * 100);
 
-    // If Stripe is in mock mode or no live key configured for local dev
-    if (!stripe || ENV.STRIPE_SECRET_KEY.startsWith("sk_test_mock")) {
-      const mockSessionId = `cs_test_mock_${Date.now()}_${appointment._id}`;
-      res.status(200).json({
-        success: true,
-        mock: true,
-        sessionId: mockSessionId,
-        url: `${ENV.CLIENT_URL}/payment/success?session_id=${mockSessionId}&appointment_id=${appointment._id}`,
-        message: "Dev Mock Stripe Checkout Session created",
-      });
-      return;
-    }
-
     const session = await stripe.checkout.sessions.create({
       payment_method_types: ["card"],
       line_items: [
@@ -94,133 +93,117 @@ export async function createCheckoutSession(req: Request, res: Response): Promis
       url: session.url,
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, message: "Error creating checkout session", error: error.message });
+    res.status(500).json({ success: false, message: "Error creating checkout session" });
   }
 }
 
 // STRIPE WEBHOOK HANDLER
-// CRITICAL SECURITY: Never mark payment as Paid from a client redirect. Only verified Stripe Webhook events can mark Paid.
+// CRITICAL SECURITY: This is the ONLY path that can mark an appointment
+// Paid. It requires a valid Stripe signature, a paid checkout session,
+// and metadata/amount/currency that match the database record exactly.
+// No authenticated API route (customer or admin) can change paymentStatus.
 export async function handleStripeWebhook(req: Request, res: Response): Promise<void> {
   const sig = req.headers["stripe-signature"] as string;
 
-  let event: Stripe.Event;
+  if (!stripe || !sig || !ENV.STRIPE_WEBHOOK_SECRET) {
+    res.status(400).send("Webhook signature or secret missing");
+    return;
+  }
 
+  let event: Stripe.Event;
   try {
-    // In mock mode or when simulated in testing
-    if (!stripe || ENV.STRIPE_SECRET_KEY.startsWith("sk_test_mock")) {
-      if (Buffer.isBuffer(req.body)) {
-        event = JSON.parse(req.body.toString("utf8"));
-      } else if (typeof req.body === "string") {
-        event = JSON.parse(req.body);
-      } else {
-        event = req.body;
-      }
-    } else {
-      if (!sig || !ENV.STRIPE_WEBHOOK_SECRET) {
-        res.status(400).send("Webhook signature or secret missing");
-        return;
-      }
-      event = stripe.webhooks.constructEvent(req.body, sig, ENV.STRIPE_WEBHOOK_SECRET);
-    }
+    event = stripe.webhooks.constructEvent(req.body, sig, ENV.STRIPE_WEBHOOK_SECRET);
   } catch (err: any) {
     console.error(`[Stripe Webhook] Verification failed: ${err.message}`);
     res.status(400).send(`Webhook Error: ${err.message}`);
     return;
   }
 
-  // Handle successful checkout completion
-  if (event.type === "checkout.session.completed") {
-    const session = event.data.object as Stripe.Checkout.Session;
-    const appointmentId = session.metadata?.appointmentId || (session as any).appointmentId;
-    const customerId = session.metadata?.customerId || (session as any).customerId;
-    const amount = (session.amount_total ? session.amount_total / 100 : (session as any).amount) || 0;
-    const currency = session.currency || "usd";
-
-    if (appointmentId) {
-      try {
-        // Prevent duplicate processing via Stripe Session ID check in Transactions
-        const existingTx = await Transaction.findOne({ stripeSessionId: session.id });
-        if (existingTx) {
-          console.log(`[Stripe Webhook] Duplicate session ${session.id} ignored.`);
-          res.status(200).json({ received: true, message: "Already processed" });
-          return;
-        }
-
-        // Atomically update Appointment to Paid
-        const updatedAppointment = await Appointment.findByIdAndUpdate(
-          appointmentId,
-          { paymentStatus: "Paid" },
-          { new: true }
-        );
-
-        if (updatedAppointment) {
-          // Record Transaction log
-          await Transaction.create({
-            appointmentId: updatedAppointment._id,
-            customerId: customerId || updatedAppointment.customerId,
-            amount: amount || updatedAppointment.servicePrice,
-            currency,
-            stripeSessionId: session.id,
-            status: "succeeded",
-          });
-          console.log(`[Stripe Webhook] Appointment ${appointmentId} marked as Paid. Transaction recorded.`);
-        }
-      } catch (dbErr: any) {
-        // Unique stripeSessionId index: a concurrent delivery on another
-        // backend instance already recorded this session. That is success,
-        // not an error — acknowledging stops Stripe retrying.
-        if (dbErr?.code === 11000) {
-          console.log(`[Stripe Webhook] Duplicate session ${session.id} ignored (concurrent).`);
-          res.status(200).json({ received: true, message: "Already processed" });
-          return;
-        }
-        console.error(`[Stripe Webhook] DB update error: ${dbErr.message}`);
-        res.status(500).send("Internal server error updating booking");
-        return;
-      }
-    }
+  if (event.type !== "checkout.session.completed") {
+    // Acknowledge unrelated verified events without acting on them.
+    res.status(200).json({ received: true });
+    return;
   }
 
-  res.status(200).json({ received: true });
-}
+  const session = event.data.object as Stripe.Checkout.Session;
 
-// Development helper: Simulate mock payment verification safely for testing
-export async function simulateMockPaymentSuccess(req: Request, res: Response): Promise<void> {
+  // The session must actually be paid; a completed-but-unpaid session
+  // (e.g. delayed payment methods) must not mark the appointment Paid.
+  if (session.payment_status !== "paid") {
+    res.status(400).json({ received: false, message: "Checkout session is not paid" });
+    return;
+  }
+
+  const appointmentId = session.metadata?.appointmentId;
+  const customerId = session.metadata?.customerId;
+  if (!appointmentId || !customerId || !session.id) {
+    res.status(400).json({ received: false, message: "Missing payment metadata" });
+    return;
+  }
+
   try {
-    const { appointmentId, sessionId } = req.body;
-    if (!appointmentId) {
-      res.status(400).json({ success: false, message: "appointmentId required" });
+    // Idempotency: a session already recorded is acknowledged, never
+    // processed twice (duplicate delivery, retries, multi-instance).
+    const existingTx = await Transaction.findOne({ stripeSessionId: session.id });
+    if (existingTx) {
+      res.status(200).json({ received: true, message: "Already processed" });
       return;
     }
 
     const appointment = await Appointment.findById(appointmentId);
     if (!appointment) {
-      res.status(404).json({ success: false, message: "Appointment not found" });
+      res.status(400).json({ received: false, message: "Appointment not found" });
       return;
     }
 
-    const sid = sessionId || `mock_session_${Date.now()}`;
-    const existing = await Transaction.findOne({ stripeSessionId: sid });
-    if (!existing) {
-      appointment.paymentStatus = "Paid";
-      await appointment.save();
-
-      await Transaction.create({
-        appointmentId: appointment._id,
-        customerId: appointment.customerId,
-        amount: appointment.servicePrice,
-        currency: "usd",
-        stripeSessionId: sid,
-        status: "succeeded",
-      });
+    // Ownership: the paying customer in Stripe metadata must be the
+    // appointment's owner in the database.
+    if (appointment.customerId.toString() !== customerId) {
+      res.status(400).json({ received: false, message: "Payment customer does not match appointment" });
+      return;
     }
 
-    res.status(200).json({
-      success: true,
-      message: "Payment successfully verified and recorded",
-      paymentStatus: "Paid",
+    // Only a Confirmed appointment can become Paid.
+    if (appointment.status !== "Confirmed") {
+      res.status(400).json({ received: false, message: "Appointment is not in a payable state" });
+      return;
+    }
+
+    // Amount and currency must match the database price exactly; values
+    // from the event are verified, never trusted as the price source.
+    const expectedCents = Math.round(appointment.servicePrice * 100);
+    if (session.amount_total !== expectedCents || (session.currency || "").toLowerCase() !== "usd") {
+      res.status(400).json({ received: false, message: "Payment amount or currency mismatch" });
+      return;
+    }
+
+    if (appointment.paymentStatus === "Paid") {
+      // Already paid (e.g. recorded through another session): acknowledge
+      // without creating a second transaction for this appointment state.
+      res.status(200).json({ received: true, message: "Already processed" });
+      return;
+    }
+
+    // Record the transaction first; the unique stripeSessionId index makes
+    // concurrent duplicate deliveries fail with 11000, handled below.
+    await Transaction.create({
+      appointmentId: appointment._id,
+      customerId: appointment.customerId,
+      amount: expectedCents / 100,
+      currency: "usd",
+      stripeSessionId: session.id,
+      status: "succeeded",
     });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: error.message });
+
+    await Appointment.findByIdAndUpdate(appointment._id, { paymentStatus: "Paid" });
+    console.log(`[Stripe Webhook] Appointment ${appointmentId} marked as Paid. Transaction recorded.`);
+    res.status(200).json({ received: true });
+  } catch (dbErr: any) {
+    if (dbErr?.code === 11000) {
+      res.status(200).json({ received: true, message: "Already processed" });
+      return;
+    }
+    console.error(`[Stripe Webhook] DB update error: ${dbErr.message}`);
+    res.status(500).send("Internal server error updating booking");
   }
 }
