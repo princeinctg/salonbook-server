@@ -4,6 +4,19 @@ Backend API service for SalonBook – Luxury Salon Appointment Booking Platform.
 
 ---
 
+## Demo Credentials (for evaluation)
+
+Use these accounts on the live site. Both use email and password login, and the Sign In page demo buttons auto-fill them.
+
+| Role | Email | Password |
+|---|---|---|
+| Admin | admin@salonbook.com | Admin123 |
+| Customer | customer@salonbook.com | Customer123 |
+
+The admin account opens the Admin Dashboard (services, appointments, users and transactions). The customer account opens the Customer Dashboard.
+
+---
+
 ## Important Features
 - **Authentication**: JWT token verification compatible with Better Auth sessions. Secure bcrypt password hashing.
 - **Strict Role Isolation**: Public registration defaults to `customer`. Dedicated admin authorization middleware with blocked-user account restrictions.
