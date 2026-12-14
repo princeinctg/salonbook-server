@@ -242,14 +242,6 @@ export async function updateAppointmentStatus(req: Request, res: Response): Prom
       return;
     }
 
-    if (isDemoAdmin(req)) {
-      const owner = await User.findById(appointment.customerId);
-      if (!isDemoUser(owner)) {
-        res.status(403).json({ success: false, message: DEMO_DATA_MESSAGE });
-        return;
-      }
-    }
-
     // Rule: Only Pending appointments can be Confirmed
     if (status === "Confirmed" && appointment.status !== "Pending") {
       res.status(400).json({

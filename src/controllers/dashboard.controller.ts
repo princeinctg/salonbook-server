@@ -96,11 +96,6 @@ export async function toggleBlockUser(req: Request, res: Response): Promise<void
       return;
     }
 
-    if (isDemoAdmin(req) && !isDemoUser(user)) {
-      res.status(403).json({ success: false, message: DEMO_DATA_MESSAGE });
-      return;
-    }
-
     // Security: Cannot block admin accounts
     if (user.role === "admin") {
       res.status(400).json({ success: false, message: "Cannot block an administrator account" });

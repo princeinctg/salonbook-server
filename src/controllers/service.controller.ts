@@ -97,9 +97,7 @@ export async function createService(req: Request, res: Response): Promise<void> 
     const service = await Service.create({
       ...parseResult.data,
       status: parseResult.data.status || "active",
-      // Trusted server-side flag; client-provided isDemoData is stripped
-      // by the zod schema and never read from the request body.
-      isDemoData: isDemoAdmin(req),
+      isDemoData: false,
     });
 
     res.status(201).json({
@@ -122,10 +120,6 @@ export async function updateService(req: Request, res: Response): Promise<void> 
       return;
     }
 
-    if (isDemoAdmin(req) && !service.isDemoData) {
-      res.status(403).json({ success: false, message: DEMO_DATA_MESSAGE });
-      return;
-    }
     const { isDemoData: _ignored, ...safeBody } = req.body || {};
     const updated = await Service.findByIdAndUpdate(id, safeBody, {
       new: true,
@@ -149,10 +143,6 @@ export async function deleteService(req: Request, res: Response): Promise<void> 
     const existing = await Service.findById(id);
     if (!existing) {
       res.status(404).json({ success: false, message: "Service not found" });
-      return;
-    }
-    if (isDemoAdmin(req) && !existing.isDemoData) {
-      res.status(403).json({ success: false, message: DEMO_DATA_MESSAGE });
       return;
     }
     await existing.deleteOne();
