@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from "express";
 import { verifyToken, TokenPayload } from "../utils/jwt";
 import { User, IUser } from "../models/user.model";
 import { RevokedToken } from "../models/revokedToken.model";
+import { ENV } from "../config/env";
 
 // Extend Express Request interface
 declare global {
@@ -78,6 +79,24 @@ export async function authenticate(req: Request, res: Response, next: NextFuncti
   } catch (error: any) {
     res.status(500).json({ success: false, message: "Authentication error", error: error.message });
   }
+}
+
+/**
+ * Demo accounts (see POST /api/auth/demo-login) are public by design, so
+ * they must not perform destructive administrative operations. Apply after
+ * authenticate on routes such as deleting services or blocking users.
+ * Reads and reversible showcase actions remain available to demo accounts.
+ */
+export function blockDemoAccount(req: Request, res: Response, next: NextFunction): void {
+  const email = req.user?.email?.toLowerCase();
+  if (email && (email === ENV.DEMO_ADMIN_EMAIL || email === ENV.DEMO_CUSTOMER_EMAIL)) {
+    res.status(403).json({
+      success: false,
+      message: "Demo accounts cannot perform this administrative operation.",
+    });
+    return;
+  }
+  next();
 }
 
 export function authorizeRole(roles: Array<"customer" | "admin">) {

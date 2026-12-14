@@ -7,7 +7,7 @@ import {
   updateService,
   deleteService,
 } from "../controllers/service.controller";
-import { authenticate, authorizeRole } from "../middleware/auth.middleware";
+import { authenticate, authorizeRole, blockDemoAccount } from "../middleware/auth.middleware";
 
 const router = Router();
 
@@ -19,6 +19,6 @@ router.get("/:id", getServiceById);
 // Admin-only routes
 router.post("/", authenticate, authorizeRole(["admin"]), createService);
 router.patch("/:id", authenticate, authorizeRole(["admin"]), updateService);
-router.delete("/:id", authenticate, authorizeRole(["admin"]), deleteService);
+router.delete("/:id", authenticate, authorizeRole(["admin"]), blockDemoAccount, deleteService);
 
 export default router;

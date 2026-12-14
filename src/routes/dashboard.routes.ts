@@ -7,7 +7,7 @@ import {
   getAllTransactions,
   getMyTransactions,
 } from "../controllers/dashboard.controller";
-import { authenticate, authorizeRole } from "../middleware/auth.middleware";
+import { authenticate, authorizeRole, blockDemoAccount } from "../middleware/auth.middleware";
 
 const router = Router();
 
@@ -17,7 +17,7 @@ router.get("/admin", authenticate, authorizeRole(["admin"]), getAdminOverview);
 
 // User management (Admin)
 router.get("/admin/users", authenticate, authorizeRole(["admin"]), getAllCustomers);
-router.patch("/admin/users/:id/block", authenticate, authorizeRole(["admin"]), toggleBlockUser);
+router.patch("/admin/users/:id/block", authenticate, authorizeRole(["admin"]), blockDemoAccount, toggleBlockUser);
 
 // Transactions
 router.get("/admin/transactions", authenticate, authorizeRole(["admin"]), getAllTransactions);
