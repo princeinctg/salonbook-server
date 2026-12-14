@@ -8,6 +8,7 @@ export interface IService extends Document {
   duration: number; // in minutes
   image: string;
   status: "active" | "inactive";
+  isDemoData: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -52,6 +53,7 @@ const ServiceSchema = new Schema<IService>(
       default: "active",
       index: true,
     },
+    isDemoData: { type: Boolean, default: false, index: true },
   },
   {
     timestamps: true,

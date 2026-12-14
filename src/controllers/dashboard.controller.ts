@@ -3,6 +3,7 @@ import { User } from "../models/user.model";
 import { Service } from "../models/service.model";
 import { Appointment } from "../models/appointment.model";
 import { Transaction } from "../models/transaction.model";
+import { isDemoAdmin, DEMO_DATA_MESSAGE } from "../utils/demo";
 
 // ADMIN: Get stats overview
 export async function getAdminOverview(req: Request, res: Response): Promise<void> {
@@ -97,6 +98,11 @@ export async function toggleBlockUser(req: Request, res: Response): Promise<void
       return;
     }
 
+    if (isDemoAdmin(req) && !user.isDemoData) {
+      res.status(403).json({ success: false, message: DEMO_DATA_MESSAGE });
+      return;
+    }
+
     // Security: Cannot block admin accounts
     if (user.role === "admin") {
       res.status(400).json({ success: false, message: "Cannot block an administrator account" });
@@ -119,7 +125,10 @@ export async function toggleBlockUser(req: Request, res: Response): Promise<void
 // ADMIN: Get all transactions
 export async function getAllTransactions(req: Request, res: Response): Promise<void> {
   try {
-    const transactions = await Transaction.find()
+    const demoFilter = isDemoAdmin(req)
+      ? { customerId: { $in: await User.find({ isDemoData: true }).distinct("_id") } }
+      : {};
+    const transactions = await Transaction.find(demoFilter)
       .populate("customerId", "name email phone")
       .populate({
         path: "appointmentId",

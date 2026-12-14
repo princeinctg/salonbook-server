@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { Service } from "../models/service.model";
 import { z } from "zod";
+import { isDemoAdmin, DEMO_DATA_MESSAGE } from "../utils/demo";
 
 const serviceSchema = z.object({
   serviceName: z.string().min(2, "Service name must be at least 2 characters"),
@@ -96,6 +97,9 @@ export async function createService(req: Request, res: Response): Promise<void> 
     const service = await Service.create({
       ...parseResult.data,
       status: parseResult.data.status || "active",
+      // Trusted server-side flag; client-provided isDemoData is stripped
+      // by the zod schema and never read from the request body.
+      isDemoData: isDemoAdmin(req),
     });
 
     res.status(201).json({
@@ -118,7 +122,12 @@ export async function updateService(req: Request, res: Response): Promise<void> 
       return;
     }
 
-    const updated = await Service.findByIdAndUpdate(id, req.body, {
+    if (isDemoAdmin(req) && !service.isDemoData) {
+      res.status(403).json({ success: false, message: DEMO_DATA_MESSAGE });
+      return;
+    }
+    const { isDemoData: _ignored, ...safeBody } = req.body || {};
+    const updated = await Service.findByIdAndUpdate(id, safeBody, {
       new: true,
       runValidators: true,
     });
@@ -137,11 +146,16 @@ export async function updateService(req: Request, res: Response): Promise<void> 
 export async function deleteService(req: Request, res: Response): Promise<void> {
   try {
     const { id } = req.params;
-    const service = await Service.findByIdAndDelete(id);
-    if (!service) {
+    const existing = await Service.findById(id);
+    if (!existing) {
       res.status(404).json({ success: false, message: "Service not found" });
       return;
     }
+    if (isDemoAdmin(req) && !existing.isDemoData) {
+      res.status(403).json({ success: false, message: DEMO_DATA_MESSAGE });
+      return;
+    }
+    await existing.deleteOne();
 
     res.status(200).json({
       success: true,

@@ -9,6 +9,7 @@ export interface IUser extends Document {
   role: "customer" | "admin";
   isBlocked: boolean;
   provider: "credential" | "google";
+  isDemoData: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -57,6 +58,7 @@ const UserSchema = new Schema<IUser>(
       enum: ["credential", "google"],
       default: "credential",
     },
+    isDemoData: { type: Boolean, default: false, index: true },
   },
   {
     timestamps: true,

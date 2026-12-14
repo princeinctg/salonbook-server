@@ -3,6 +3,8 @@ import mongoose from "mongoose";
 import { Appointment } from "../models/appointment.model";
 import { Service } from "../models/service.model";
 import { z } from "zod";
+import { User } from "../models/user.model";
+import { isDemoAdmin, DEMO_DATA_MESSAGE } from "../utils/demo";
 
 const createAppointmentSchema = z.object({
   serviceId: z.string().min(1, "Service ID is required"),
@@ -203,7 +205,10 @@ export async function cancelMyAppointment(req: Request, res: Response): Promise<
 // ADMIN: Get all appointments
 export async function getAllAdminAppointments(req: Request, res: Response): Promise<void> {
   try {
-    const appointments = await Appointment.find()
+    const demoFilter = isDemoAdmin(req)
+      ? { customerId: { $in: await User.find({ isDemoData: true }).distinct("_id") } }
+      : {};
+    const appointments = await Appointment.find(demoFilter)
       .populate("serviceId", "serviceName category price duration image")
       .populate("customerId", "name email phone image")
       .sort({ createdAt: -1 });
@@ -233,6 +238,14 @@ export async function updateAppointmentStatus(req: Request, res: Response): Prom
     if (!appointment) {
       res.status(404).json({ success: false, message: "Appointment not found" });
       return;
+    }
+
+    if (isDemoAdmin(req)) {
+      const owner = await User.findById(appointment.customerId);
+      if (!owner?.isDemoData) {
+        res.status(403).json({ success: false, message: DEMO_DATA_MESSAGE });
+        return;
+      }
     }
 
     // Rule: Only Pending appointments can be Confirmed
