@@ -3,22 +3,25 @@ import { User } from "../models/user.model";
 import { Service } from "../models/service.model";
 import { Appointment } from "../models/appointment.model";
 import { Transaction } from "../models/transaction.model";
-import { isDemoAdmin, DEMO_DATA_MESSAGE } from "../utils/demo";
+import { isDemoAdmin, isDemoUser, demoUserFilter, DEMO_DATA_MESSAGE } from "../utils/demo";
 
 // ADMIN: Get stats overview
 export async function getAdminOverview(req: Request, res: Response): Promise<void> {
   try {
-    const totalCustomers = await User.countDocuments({ role: "customer" });
-    const totalActiveServices = await Service.countDocuments({ status: "active" });
-    const totalAppointments = await Appointment.countDocuments();
-    const pendingAppointments = await Appointment.countDocuments({ status: "Pending" });
-    const confirmedAppointments = await Appointment.countDocuments({ status: "Confirmed" });
-    const cancelledAppointments = await Appointment.countDocuments({ status: "Cancelled" });
-    const totalPaidAppointments = await Appointment.countDocuments({ paymentStatus: "Paid" });
+    const demo = isDemoAdmin(req);
+    const demoIds = demo ? await User.find(demoUserFilter()).distinct("_id") : [];
+    const apptScope = demo ? { customerId: { $in: demoIds } } : {};
+    const totalCustomers = await User.countDocuments(demo ? { role: "customer", ...demoUserFilter() } : { role: "customer" });
+    const totalActiveServices = await Service.countDocuments(demo ? { status: "active", isDemoData: true } : { status: "active", isDemoData: { $ne: true } });
+    const totalAppointments = await Appointment.countDocuments(apptScope);
+    const pendingAppointments = await Appointment.countDocuments({ ...apptScope, status: "Pending" });
+    const confirmedAppointments = await Appointment.countDocuments({ ...apptScope, status: "Confirmed" });
+    const cancelledAppointments = await Appointment.countDocuments({ ...apptScope, status: "Cancelled" });
+    const totalPaidAppointments = await Appointment.countDocuments({ ...apptScope, paymentStatus: "Paid" });
 
     // Calculate revenue from Transactions
     const revenueAgg = await Transaction.aggregate([
-      { $match: { status: "succeeded" } },
+      { $match: demo ? { status: "succeeded", customerId: { $in: demoIds } } : { status: "succeeded" } },
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]);
     const totalRevenue = revenueAgg.length > 0 ? revenueAgg[0].total : 0;
@@ -76,7 +79,7 @@ export async function getCustomerOverview(req: Request, res: Response): Promise<
 export async function getAllCustomers(req: Request, res: Response): Promise<void> {
   try {
     const filter = isDemoAdmin(req)
-      ? { role: "customer", isDemoData: true }
+      ? { role: "customer", ...demoUserFilter() }
       : { role: "customer" };
     const customers = await User.find(filter).sort({ createdAt: -1 });
     res.status(200).json({
@@ -101,7 +104,7 @@ export async function toggleBlockUser(req: Request, res: Response): Promise<void
       return;
     }
 
-    if (isDemoAdmin(req) && !user.isDemoData) {
+    if (isDemoAdmin(req) && !isDemoUser(user)) {
       res.status(403).json({ success: false, message: DEMO_DATA_MESSAGE });
       return;
     }
@@ -129,7 +132,7 @@ export async function toggleBlockUser(req: Request, res: Response): Promise<void
 export async function getAllTransactions(req: Request, res: Response): Promise<void> {
   try {
     const demoFilter = isDemoAdmin(req)
-      ? { customerId: { $in: await User.find({ isDemoData: true }).distinct("_id") } }
+      ? { customerId: { $in: await User.find(demoUserFilter()).distinct("_id") } }
       : {};
     const transactions = await Transaction.find(demoFilter)
       .populate("customerId", "name email phone")

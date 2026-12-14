@@ -4,7 +4,7 @@ import { Appointment } from "../models/appointment.model";
 import { Service } from "../models/service.model";
 import { z } from "zod";
 import { User } from "../models/user.model";
-import { isDemoAdmin, DEMO_DATA_MESSAGE } from "../utils/demo";
+import { isDemoAdmin, isDemoUser, demoUserFilter, DEMO_DATA_MESSAGE } from "../utils/demo";
 
 const createAppointmentSchema = z.object({
   serviceId: z.string().min(1, "Service ID is required"),
@@ -63,7 +63,7 @@ export async function createAppointment(req: Request, res: Response): Promise<vo
       return;
     }
 
-    if (service.isDemoData && !req.user.isDemoData) {
+    if (service.isDemoData && !isDemoUser(req.user)) {
       res.status(403).json({ success: false, message: "This demo service cannot be booked" });
       return;
     }
@@ -211,7 +211,7 @@ export async function cancelMyAppointment(req: Request, res: Response): Promise<
 export async function getAllAdminAppointments(req: Request, res: Response): Promise<void> {
   try {
     const demoFilter = isDemoAdmin(req)
-      ? { customerId: { $in: await User.find({ isDemoData: true }).distinct("_id") } }
+      ? { customerId: { $in: await User.find(demoUserFilter()).distinct("_id") } }
       : {};
     const appointments = await Appointment.find(demoFilter)
       .populate("serviceId", "serviceName category price duration image")
@@ -247,7 +247,7 @@ export async function updateAppointmentStatus(req: Request, res: Response): Prom
 
     if (isDemoAdmin(req)) {
       const owner = await User.findById(appointment.customerId);
-      if (!owner?.isDemoData) {
+      if (!isDemoUser(owner)) {
         res.status(403).json({ success: false, message: DEMO_DATA_MESSAGE });
         return;
       }
