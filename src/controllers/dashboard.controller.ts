@@ -8,20 +8,15 @@ import { isDemoAdmin, isDemoUser, demoUserFilter, DEMO_DATA_MESSAGE } from "../u
 // ADMIN: Get stats overview
 export async function getAdminOverview(req: Request, res: Response): Promise<void> {
   try {
-    const demo = isDemoAdmin(req);
-    const demoIds = demo ? await User.find(demoUserFilter()).distinct("_id") : [];
-    const apptScope = demo ? { customerId: { $in: demoIds } } : {};
-    const totalCustomers = await User.countDocuments(demo ? { role: "customer", ...demoUserFilter() } : { role: "customer" });
-    const totalActiveServices = await Service.countDocuments(demo ? { status: "active", isDemoData: true } : { status: "active", isDemoData: { $ne: true } });
-    const totalAppointments = await Appointment.countDocuments(apptScope);
-    const pendingAppointments = await Appointment.countDocuments({ ...apptScope, status: "Pending" });
-    const confirmedAppointments = await Appointment.countDocuments({ ...apptScope, status: "Confirmed" });
-    const cancelledAppointments = await Appointment.countDocuments({ ...apptScope, status: "Cancelled" });
-    const totalPaidAppointments = await Appointment.countDocuments({ ...apptScope, paymentStatus: "Paid" });
-
-    // Calculate revenue from Transactions
+    const totalCustomers = await User.countDocuments({ role: "customer" });
+    const totalActiveServices = await Service.countDocuments({ status: "active", isDemoData: { $ne: true } });
+    const totalAppointments = await Appointment.countDocuments();
+    const pendingAppointments = await Appointment.countDocuments({ status: "Pending" });
+    const confirmedAppointments = await Appointment.countDocuments({ status: "Confirmed" });
+    const cancelledAppointments = await Appointment.countDocuments({ status: "Cancelled" });
+    const totalPaidAppointments = await Appointment.countDocuments({ paymentStatus: "Paid" });
     const revenueAgg = await Transaction.aggregate([
-      { $match: demo ? { status: "succeeded", customerId: { $in: demoIds } } : { status: "succeeded" } },
+      { $match: { status: "succeeded" } },
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]);
     const totalRevenue = revenueAgg.length > 0 ? revenueAgg[0].total : 0;
@@ -78,10 +73,7 @@ export async function getCustomerOverview(req: Request, res: Response): Promise<
 // ADMIN: Get all customers
 export async function getAllCustomers(req: Request, res: Response): Promise<void> {
   try {
-    const filter = isDemoAdmin(req)
-      ? { role: "customer", ...demoUserFilter() }
-      : { role: "customer" };
-    const customers = await User.find(filter).sort({ createdAt: -1 });
+    const customers = await User.find({ role: "customer" }).sort({ createdAt: -1 });
     res.status(200).json({
       success: true,
       count: customers.length,
@@ -131,10 +123,7 @@ export async function toggleBlockUser(req: Request, res: Response): Promise<void
 // ADMIN: Get all transactions
 export async function getAllTransactions(req: Request, res: Response): Promise<void> {
   try {
-    const demoFilter = isDemoAdmin(req)
-      ? { customerId: { $in: await User.find(demoUserFilter()).distinct("_id") } }
-      : {};
-    const transactions = await Transaction.find(demoFilter)
+    const transactions = await Transaction.find()
       .populate("customerId", "name email phone")
       .populate({
         path: "appointmentId",

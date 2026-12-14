@@ -210,10 +210,7 @@ export async function cancelMyAppointment(req: Request, res: Response): Promise<
 // ADMIN: Get all appointments
 export async function getAllAdminAppointments(req: Request, res: Response): Promise<void> {
   try {
-    const demoFilter = isDemoAdmin(req)
-      ? { customerId: { $in: await User.find(demoUserFilter()).distinct("_id") } }
-      : {};
-    const appointments = await Appointment.find(demoFilter)
+    const appointments = await Appointment.find()
       .populate("serviceId", "serviceName category price duration image")
       .populate("customerId", "name email phone image")
       .sort({ createdAt: -1 });
