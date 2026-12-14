@@ -63,6 +63,11 @@ export async function createAppointment(req: Request, res: Response): Promise<vo
       return;
     }
 
+    if (service.isDemoData && !req.user.isDemoData) {
+      res.status(403).json({ success: false, message: "This demo service cannot be booked" });
+      return;
+    }
+
     if (service.status !== "active") {
       res.status(400).json({ success: false, message: "This service is currently inactive and cannot be booked" });
       return;

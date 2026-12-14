@@ -18,7 +18,7 @@ export async function getServices(req: Request, res: Response): Promise<void> {
   try {
     const { search, category, sort } = req.query;
 
-    const query: any = { status: "active" };
+    const query: any = { status: "active", isDemoData: { $ne: true } }; // demo data never public
 
     if (search && typeof search === "string" && search.trim()) {
       query.serviceName = { $regex: search.trim(), $options: "i" };
@@ -53,7 +53,7 @@ export async function getServiceById(req: Request, res: Response): Promise<void>
     const { id } = req.params;
     const service = await Service.findById(id);
 
-    if (!service) {
+    if (!service || service.isDemoData) {
       res.status(404).json({ success: false, message: "Service not found" });
       return;
     }

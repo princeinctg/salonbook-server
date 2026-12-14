@@ -75,7 +75,10 @@ export async function getCustomerOverview(req: Request, res: Response): Promise<
 // ADMIN: Get all customers
 export async function getAllCustomers(req: Request, res: Response): Promise<void> {
   try {
-    const customers = await User.find({ role: "customer" }).sort({ createdAt: -1 });
+    const filter = isDemoAdmin(req)
+      ? { role: "customer", isDemoData: true }
+      : { role: "customer" };
+    const customers = await User.find(filter).sort({ createdAt: -1 });
     res.status(200).json({
       success: true,
       count: customers.length,
