@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   signUp,
   signIn,
+  demoLogin,
   signOut,
   googleRedirect,
   googleCallback,
@@ -14,6 +15,8 @@ const router = Router();
 
 router.post("/signup", signUp);
 router.post("/signin", signIn);
+// Demo buttons; handler 404s unless ENABLE_DEMO_LOGIN=true.
+router.post("/demo-login", demoLogin);
 router.post("/signout", signOut);
 router.post("/logout", signOut);
 

@@ -77,6 +77,18 @@ const GOOGLE_REDIRECT_URI = IS_PRODUCTION
 export const ENV = {
   PORT: process.env.PORT ? parseInt(process.env.PORT, 10) : 5000,
   NODE_ENV: process.env.NODE_ENV || "development",
+  // Demo login (Customer Demo / Admin Demo buttons). Disabled unless
+  // explicitly enabled: when on, anyone can obtain a demo session without
+  // credentials, so only enable it for demos/showcases, never for a real
+  // production salon. No demo password exists in frontend code; the server
+  // issues the session directly.
+  ENABLE_DEMO_LOGIN: process.env.ENABLE_DEMO_LOGIN === "true",
+  DEMO_CUSTOMER_EMAIL:
+    process.env.DEMO_CUSTOMER_EMAIL?.trim().toLowerCase() ||
+    "customer@salonbook.com",
+  DEMO_ADMIN_EMAIL:
+    process.env.DEMO_ADMIN_EMAIL?.trim().toLowerCase() ||
+    "admin@salonbook.com",
   // Which deployment this process is ("render" primary / "railway" backup).
   // Surfaced as the X-SalonBook-Backend response header and in /api/health
   // so logs and support can tell which backend served a request. Both

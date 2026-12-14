@@ -211,6 +211,91 @@ export async function signIn(req: Request, res: Response): Promise<void> {
   }
 }
 
+const demoLoginSchema = z.object({
+  role: z.enum(["customer", "admin"]),
+});
+
+/**
+ * Demo login for the Customer Demo / Admin Demo buttons.
+ *
+ * No demo credential ever reaches the frontend: the server issues the
+ * session directly for a dedicated demo account. Disabled unless
+ * ENABLE_DEMO_LOGIN=true, because while enabled anyone can obtain a demo
+ * session (including demo admin) — intended for showcases, not a real
+ * production salon. The demo account is created on first use with a random
+ * password that is never exposed; an existing account with a mismatched
+ * role is never promoted.
+ */
+export async function demoLogin(req: Request, res: Response): Promise<void> {
+  try {
+    if (!ENV.ENABLE_DEMO_LOGIN) {
+      res.status(404).json({ success: false, message: "Demo login is not enabled" });
+      return;
+    }
+
+    const parseResult = demoLoginSchema.safeParse(req.body);
+    if (!parseResult.success) {
+      res.status(400).json({ success: false, message: "Invalid demo role" });
+      return;
+    }
+    const { role } = parseResult.data;
+    const email = role === "admin" ? ENV.DEMO_ADMIN_EMAIL : ENV.DEMO_CUSTOMER_EMAIL;
+
+    let user = await User.findOne({ email });
+    if (!user) {
+      const randomPassword = crypto.randomBytes(32).toString("hex");
+      const hashedPassword = await bcrypt.hash(randomPassword, await bcrypt.genSalt(10));
+      user = await User.create({
+        name: role === "admin" ? "Demo Admin" : "Demo Customer",
+        email,
+        password: hashedPassword,
+        image: "",
+        phone: "",
+        role,
+        isBlocked: false,
+        provider: "credential",
+      });
+    } else if (user.role !== role) {
+      // Never promote an existing account through the demo endpoint.
+      res.status(409).json({
+        success: false,
+        message: "Demo account exists with a different role; fix it in the database",
+      });
+      return;
+    }
+
+    if (user.isBlocked) {
+      res.status(403).json({ success: false, message: "Demo account is blocked" });
+      return;
+    }
+
+    const token = generateToken({
+      userId: user._id.toString(),
+      email: user.email,
+      role: user.role,
+    });
+    setAuthCookie(res, token);
+
+    res.status(200).json({
+      success: true,
+      message: "Demo login successful",
+      token,
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        image: user.image,
+        phone: user.phone,
+        role: user.role,
+        isBlocked: user.isBlocked,
+      },
+    });
+  } catch (error: any) {
+    console.error("[Auth] Demo login error:", error);
+    res.status(500).json({ success: false, message: "Demo login error" });
+  }
+}
+
 export async function signOut(req: Request, res: Response): Promise<void> {
   try {
     // Revoke this exact token so it cannot be reused after sign-out. JWTs are
