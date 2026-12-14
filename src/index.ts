@@ -109,6 +109,19 @@ export function createApp() {
     });
   });
 
+  // Readiness: 200 only when this instance can actually serve API traffic
+  // (MongoDB connected). The gateway uses this to decide failover/failback;
+  // /health stays 200 for platform liveness checks.
+  app.get(["/ready", "/api/ready"], (req: Request, res: Response) => {
+    const connected = mongoose.connection.readyState === 1;
+    res.status(connected ? 200 : 503).json({
+      status: connected ? "ready" : "not_ready",
+      timestamp: new Date().toISOString(),
+      instance: ENV.SERVER_INSTANCE,
+      database: connected ? "connected" : "disconnected",
+    });
+  });
+
   // Mount API feature routes
   app.use("/api/auth", authLimiter, authRoutes);
   app.use("/api/services", serviceRoutes);

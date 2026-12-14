@@ -166,6 +166,14 @@ export async function handleStripeWebhook(req: Request, res: Response): Promise<
           console.log(`[Stripe Webhook] Appointment ${appointmentId} marked as Paid. Transaction recorded.`);
         }
       } catch (dbErr: any) {
+        // Unique stripeSessionId index: a concurrent delivery on another
+        // backend instance already recorded this session. That is success,
+        // not an error — acknowledging stops Stripe retrying.
+        if (dbErr?.code === 11000) {
+          console.log(`[Stripe Webhook] Duplicate session ${session.id} ignored (concurrent).`);
+          res.status(200).json({ received: true, message: "Already processed" });
+          return;
+        }
         console.error(`[Stripe Webhook] DB update error: ${dbErr.message}`);
         res.status(500).send("Internal server error updating booking");
         return;
