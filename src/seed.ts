@@ -4,6 +4,17 @@ import { Service } from "./models/service.model";
 import bcrypt from "bcryptjs";
 
 export async function seedInitialData() {
+  // Seed accounts must never be created with well-known default passwords:
+  // anyone who knows them could sign in as admin. Require env-provided
+  // passwords; the script refuses to run without them.
+  const adminPassword = process.env.ADMIN_SEED_PASSWORD;
+  const customerPassword = process.env.CUSTOMER_SEED_PASSWORD;
+  if (!adminPassword || !customerPassword) {
+    throw new Error(
+      "[Seed] Refusing to seed with default passwords: set ADMIN_SEED_PASSWORD and CUSTOMER_SEED_PASSWORD in the environment."
+    );
+  }
+
   await connectDB();
 
   // Admin account
@@ -11,7 +22,7 @@ export async function seedInitialData() {
   let admin = await User.findOne({ email: adminEmail });
   if (!admin) {
     const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash("Admin123", salt);
+    const hashedPassword = await bcrypt.hash(adminPassword, salt);
     await User.create({
       name: "Salon Administrator",
       email: adminEmail,
@@ -28,7 +39,7 @@ export async function seedInitialData() {
   let cust = await User.findOne({ email: custEmail });
   if (!cust) {
     const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash("Customer123", salt);
+    const hashedPassword = await bcrypt.hash(customerPassword, salt);
     await User.create({
       name: "Jane Doe",
       email: custEmail,

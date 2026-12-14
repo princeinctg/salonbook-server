@@ -77,13 +77,22 @@ const GOOGLE_REDIRECT_URI = IS_PRODUCTION
 export const ENV = {
   PORT: process.env.PORT ? parseInt(process.env.PORT, 10) : 5000,
   NODE_ENV: process.env.NODE_ENV || "development",
+  // Which deployment this process is ("render" primary / "railway" backup).
+  // Surfaced as the X-SalonBook-Backend response header and in /api/health
+  // so logs and support can tell which backend served a request. Both
+  // deployments run identical code against the same database; only this
+  // label and the per-instance SERVER_URL/BETTER_AUTH_URL differ.
+  SERVER_INSTANCE: process.env.SERVER_INSTANCE?.trim() || "unknown",
   IS_PRODUCTION,
   MONGODB_URI: process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/salonbook",
   // Server-only secrets. Never expose these through NEXT_PUBLIC_* variables or
-  // return them from an API response.
-  BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET || "salonbook_secret_key_development_32chars_min",
+  // return them from an API response. There is deliberately no usable fallback
+  // secret in production: if neither JWT_SECRET nor BETTER_AUTH_SECRET is set,
+  // the server refuses to start (see src/index.ts) instead of signing tokens
+  // with a publicly known string. Local development keeps a dev-only default.
+  BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET || (IS_PRODUCTION ? "" : "dev-only-insecure-secret-change-me"),
   BETTER_AUTH_URL,
-  JWT_SECRET: process.env.JWT_SECRET || process.env.BETTER_AUTH_SECRET || "salonbook_secret_key_development_32chars_min",
+  JWT_SECRET: process.env.JWT_SECRET || process.env.BETTER_AUTH_SECRET || (IS_PRODUCTION ? "" : "dev-only-insecure-secret-change-me"),
   JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || "7d",
   GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID || "",
   GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET || "",

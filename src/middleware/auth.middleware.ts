@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { verifyToken, TokenPayload } from "../utils/jwt";
 import { User, IUser } from "../models/user.model";
+import { RevokedToken } from "../models/revokedToken.model";
 
 // Extend Express Request interface
 declare global {
@@ -14,30 +15,50 @@ declare global {
 
 export async function authenticate(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
-    let token: string | undefined;
-
-    // 1. Try Bearer header
+    // Collect every token the client offered, in priority order: Bearer header
+    // first, then the HttpOnly cookie. A token is only used if it verifies;
+    // an invalid Bearer token (e.g. a stale "Bearer null") must not block a
+    // valid cookie, and vice versa.
+    const candidates: string[] = [];
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith("Bearer ")) {
-      token = authHeader.split(" ")[1];
+      const bearer = authHeader.split(" ")[1];
+      if (bearer) candidates.push(bearer);
+    }
+    if ((req as any).cookies) {
+      const cookieToken =
+        (req as any).cookies.salonbook_token || (req as any).cookies.token;
+      if (cookieToken && !candidates.includes(cookieToken)) candidates.push(cookieToken);
     }
 
-    // 2. Fall back to secure HTTP-only cookie if header not provided
-    if (!token && (req as any).cookies) {
-      token = (req as any).cookies.salonbook_token || (req as any).cookies.token;
-    }
-
-    if (!token) {
+    if (candidates.length === 0) {
       res.status(401).json({ success: false, message: "Authentication required. Missing Bearer token or session cookie." });
       return;
     }
 
-    let decoded: TokenPayload;
-    try {
-      decoded = verifyToken(token);
-    } catch (err: any) {
+    let decoded: TokenPayload | null = null;
+    for (const candidate of candidates) {
+      try {
+        decoded = verifyToken(candidate);
+        break;
+      } catch {
+        // Try the next candidate.
+      }
+    }
+
+    if (!decoded) {
       res.status(401).json({ success: false, message: "Invalid or expired token." });
       return;
+    }
+
+    // Tokens revoked by sign-out carry a jti recorded in the denylist.
+    // Tokens issued before jtis existed have none and skip this check.
+    if (decoded.jti) {
+      const revoked = await RevokedToken.exists({ jti: decoded.jti });
+      if (revoked) {
+        res.status(401).json({ success: false, message: "Invalid or expired token." });
+        return;
+      }
     }
 
     const user = await User.findById(decoded.userId);

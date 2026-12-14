@@ -6,7 +6,7 @@ import morgan from "morgan";
 import cookieParser from "cookie-parser";
 import rateLimit from "express-rate-limit";
 import { ENV } from "./config/env";
-import { connectDB } from "./config/database";
+import { connectDB, getLastDbError, getMongoUriSource } from "./config/database";
 
 import authRoutes from "./routes/auth.routes";
 import serviceRoutes from "./routes/service.routes";
@@ -16,6 +16,20 @@ import dashboardRoutes from "./routes/dashboard.routes";
 
 export function createApp() {
   const app = express();
+
+  // Behind the Render/Railway proxy every client shares the proxy's IP
+  // unless Express is told to trust it. The auth rate limiter keys on
+  // req.ip, so without this one line all users share a single
+  // 100-requests-per-15-minutes bucket and everyone starts getting 429s
+  // once total traffic passes it.
+  app.set("trust proxy", 1);
+
+  // Identify which backend deployment served each response (dual-backend:
+  // Render primary, Railway backup). Exposed to browser JS via CORS below.
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader("X-SalonBook-Backend", ENV.SERVER_INSTANCE);
+    next();
+  });
 
   // Basic security and logging
   app.use(helmet());
@@ -52,9 +66,12 @@ export function createApp() {
         ) {
           return callback(null, true);
         }
-        return callback(null, true);
+        // Previously every other origin was also allowed (with credentials),
+        // which made the allowlist above dead code. Reject anything else.
+        return callback(new Error("Not allowed by CORS"));
       },
       credentials: true,
+      exposedHeaders: ["X-SalonBook-Backend"],
     })
   );
 
@@ -71,15 +88,24 @@ export function createApp() {
 
   // Health routes
   app.get(["/health", "/api/health"], (req: Request, res: Response) => {
+    const connected = mongoose.connection.readyState === 1;
     res.status(200).json({
       status: "ok",
       timestamp: new Date().toISOString(),
       service: "SalonBook API Server",
       environment: ENV.NODE_ENV,
+      // "render" (primary) or "railway" (backup) — see SERVER_INSTANCE.
+      instance: ENV.SERVER_INSTANCE,
       // Lets the platform health check and anyone debugging production see
       // immediately whether the database is up, instead of guessing.
-      database:
-        mongoose.connection.readyState === 1 ? "connected" : "disconnected",
+      database: connected ? "connected" : "disconnected",
+      // Whether MONGODB_URI came from the environment or the localhost
+      // fallback (the value itself is never exposed). "fallback" in
+      // production means the variable is missing in the hosting dashboard.
+      mongodbUriSource: getMongoUriSource(),
+      // When disconnected, the last connection error (sanitised, no
+      // credentials) so the exact cause is visible without dashboard logs.
+      ...(connected ? {} : { databaseError: getLastDbError() }),
     });
   });
 
@@ -119,6 +145,23 @@ if (
   process.argv[1]?.endsWith("index.ts") ||
   process.argv[1]?.endsWith("index.js")
 ) {
+  // Refuse to start in production without a real JWT secret: signing tokens
+  // (and the Google OAuth state HMAC) with a publicly known default would let
+  // anyone forge sessions, including admin sessions.
+  if (ENV.IS_PRODUCTION && !ENV.JWT_SECRET) {
+    throw new Error(
+      "[SalonBook API] JWT_SECRET is not set in production. Set JWT_SECRET (or BETTER_AUTH_SECRET) in the hosting dashboard; refusing to start with an insecure default."
+    );
+  }
+
+  // NODE_ENV drives cookie security and the production Google redirect. If it
+  // is unset on a host, auth silently degrades (secure:false, sameSite:lax).
+  if (!ENV.IS_PRODUCTION && process.env.PORT) {
+    console.error(
+      "[SalonBook API] WARNING: NODE_ENV is not 'production', so cookies use secure:false/sameSite:lax and the production Google redirect is disabled. Set NODE_ENV=production on Railway."
+    );
+  }
+
   const app = createApp();
 
   // Start listening FIRST, before the database connects. Platforms like
@@ -141,6 +184,10 @@ if (
         "which does not exist on Railway. Set MONGODB_URI to the Atlas URI."
     );
   }
+
+  // Log the effective redirect URI so a Google Cloud Console mismatch is
+  // visible in the hosting logs instead of failing silently at Google.
+  console.log(`[SalonBook API] Google redirect URI: ${ENV.GOOGLE_REDIRECT_URI}`);
 
   connectDB().catch((err) => {
     console.error("[SalonBook API] Database connection failed at startup:", err.message);

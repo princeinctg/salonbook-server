@@ -5,7 +5,6 @@ import {
   signOut,
   googleRedirect,
   googleCallback,
-  googleSignIn,
   getProfile,
   updateProfile,
 } from "../controllers/auth.controller";
@@ -23,9 +22,6 @@ router.get("/google", googleRedirect);
 router.get("/google/callback", googleCallback);
 // Alias for Better Auth's default callback path, in case that URI is registered.
 router.get("/callback/google", googleCallback);
-
-// Backward-compatible JSON endpoint
-router.post("/google", googleSignIn);
 
 router.get("/profile", authenticate, getProfile);
 router.patch("/profile", authenticate, updateProfile);

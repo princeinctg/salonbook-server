@@ -3,7 +3,8 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { User } from "../models/user.model";
-import { generateToken } from "../utils/jwt";
+import { RevokedToken } from "../models/revokedToken.model";
+import { generateToken, verifyToken } from "../utils/jwt";
 import { ENV } from "../config/env";
 
 // Strict Password Validation Rule: Minimum 6 chars, at least 1 uppercase, at least 1 lowercase
@@ -25,13 +26,33 @@ const signinSchema = z.object({
 });
 
 // Secure HTTP-Only Cookie Configuration
+/** Parses durations like "30d", "7d", "12h", "60m" into milliseconds. */
+export function parseDurationToMs(value: string | undefined, fallbackMs: number): number {
+  if (!value) return fallbackMs;
+  const match = /^(\d+)\s*([smhd])?$/.exec(value.trim());
+  if (!match) return fallbackMs;
+  const amount = parseInt(match[1], 10);
+  const multipliers: Record<string, number> = {
+    s: 1000,
+    m: 60_000,
+    h: 3_600_000,
+    d: 86_400_000,
+  };
+  return amount * (multipliers[match[2] || "s"] ?? 1000);
+}
+
 export function setAuthCookie(res: Response, token: string): void {
   const isProd = ENV.IS_PRODUCTION || ENV.NODE_ENV === "production";
+  // The cookie must never outlive the JWT it carries: derive its lifetime
+  // from JWT_EXPIRES_IN so the two cannot drift apart (previously the cookie
+  // lived 30 days while the token defaulted to 7, leaving users apparently
+  // signed in but 401ing on every request after day 7).
+  const maxAge = parseDurationToMs(ENV.JWT_EXPIRES_IN, 7 * 24 * 60 * 60 * 1000);
   res.cookie("salonbook_token", token, {
     httpOnly: true,
     secure: isProd,
     sameSite: isProd ? "none" : "lax",
-    maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
+    maxAge,
     path: "/",
   });
 }
@@ -64,7 +85,11 @@ export async function signUp(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const { name, email, password, image, phone } = parseResult.data;
+    const { name, email: rawEmail, password, image, phone } = parseResult.data;
+    // The model lowercases on save, so normalise before the lookup: otherwise
+    // a mixed-case address bypasses the duplicate check and then fails on the
+    // unique index, and mixed-case sign-in misses the account entirely.
+    const email = rawEmail.toLowerCase().trim();
 
     // Check existing email
     const existingUser = await User.findOne({ email });
@@ -113,7 +138,8 @@ export async function signUp(req: Request, res: Response): Promise<void> {
       },
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, message: "Error registering account", error: error.message });
+    console.error("[Auth] Sign-up error:", error);
+    res.status(500).json({ success: false, message: "Error registering account" });
   }
 }
 
@@ -128,7 +154,8 @@ export async function signIn(req: Request, res: Response): Promise<void> {
       return;
     }
 
-    const { email, password } = parseResult.data;
+    const { email: rawEmail, password } = parseResult.data;
+    const email = rawEmail.toLowerCase().trim();
 
     const user = await User.findOne({ email }).select("+password");
     if (!user) {
@@ -179,19 +206,43 @@ export async function signIn(req: Request, res: Response): Promise<void> {
       },
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, message: "Login error", error: error.message });
+    console.error("[Auth] Sign-in error:", error);
+    res.status(500).json({ success: false, message: "Login error" });
   }
 }
 
 export async function signOut(req: Request, res: Response): Promise<void> {
   try {
+    // Revoke this exact token so it cannot be reused after sign-out. JWTs are
+    // stateless, so clearing the cookie alone left the token valid until
+    // expiry (and the client also holds a copy in localStorage).
+    const header = req.headers.authorization;
+    const presented =
+      (header && header.startsWith("Bearer ") ? header.split(" ")[1] : undefined) ||
+      (req as any).cookies?.salonbook_token ||
+      (req as any).cookies?.token;
+    if (presented) {
+      try {
+        const decoded = verifyToken(presented);
+        if (decoded.jti && decoded.exp) {
+          await RevokedToken.updateOne(
+            { jti: decoded.jti },
+            { jti: decoded.jti, expiresAt: new Date(decoded.exp * 1000) },
+            { upsert: true }
+          );
+        }
+      } catch {
+        // An invalid/expired token needs no revocation.
+      }
+    }
     clearAuthCookie(res);
     res.status(200).json({
       success: true,
-      message: "Logged out successfully. Session invalidated.",
+      message: "Logged out successfully.",
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, message: "Sign out error", error: error.message });
+    console.error("[Auth] Sign-out error:", error);
+    res.status(500).json({ success: false, message: "Sign out error" });
   }
 }
 
@@ -244,7 +295,12 @@ function resolveRedirectPath(candidate?: string, role?: string): string {
  * protection). The payload itself is not secret.
  */
 function signGoogleState(payload: { returnTo: string; redirect: string }): string {
-  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  // iat bounds the state's lifetime: verifyGoogleState rejects states older
+  // than 10 minutes, so a captured authorization URL cannot be replayed
+  // indefinitely.
+  const body = Buffer.from(
+    JSON.stringify({ ...payload, iat: Date.now() })
+  ).toString("base64url");
   const signature = crypto.createHmac("sha256", ENV.JWT_SECRET).update(body).digest("base64url");
   return `${body}.${signature}`;
 }
@@ -267,7 +323,11 @@ function verifyGoogleState(rawState: string): { returnTo?: string; redirect?: st
 
   try {
     const parsed = JSON.parse(Buffer.from(body, "base64url").toString("utf-8"));
-    return parsed && typeof parsed === "object" ? parsed : null;
+    if (!parsed || typeof parsed !== "object") return null;
+    if (typeof parsed.iat !== "number" || Date.now() - parsed.iat > 10 * 60 * 1000) {
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }
@@ -280,6 +340,17 @@ export function googleRedirect(req: Request, res: Response): void {
   const rootUrl = "https://accounts.google.com/o/oauth2/v2/auth";
 
   const returnClientUrl = resolveClientOrigin((req.query.returnTo as string) || ENV.CLIENT_URL);
+
+  // Fail fast with a clear message instead of sending the user to Google with
+  // an empty client_id ("Missing required parameter: client_id").
+  if (!ENV.GOOGLE_CLIENT_ID || !ENV.GOOGLE_CLIENT_SECRET) {
+    console.error("[Google OAuth] GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET is not configured");
+    res.redirect(
+      `${returnClientUrl}/sign-in?error=${encodeURIComponent("Google sign-in is not configured on the server. Please contact support.")}`
+    );
+    return;
+  }
+
   const requestedRedirect = typeof req.query.redirect === "string" ? req.query.redirect : "";
   const redirectPath =
     requestedRedirect.startsWith("/") && !requestedRedirect.startsWith("//")
@@ -381,7 +452,7 @@ export async function googleCallback(req: Request, res: Response): Promise<void>
     });
 
     const profileData = await profileRes.json();
-    if (!profileRes.ok || !profileData.email || profileData.email_verified === false) {
+    if (!profileRes.ok || !profileData.email || profileData.email_verified !== true) {
       console.error("[Google OAuth] Profile fetch error:", profileData);
       res.redirect(`${returnClient}/sign-in?error=Failed+to+fetch+a+verified+Google+profile`);
       return;
@@ -426,82 +497,16 @@ export async function googleCallback(req: Request, res: Response): Promise<void>
     // Send each role to its own dashboard unless an explicit internal path was requested.
     const destination = resolveRedirectPath(redirectPath, user.role);
 
-    // Pass token & user via secure query parameters back to client session receiver
-    const userJson = encodeURIComponent(
-      JSON.stringify({
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        image: user.image,
-        phone: user.phone,
-        role: user.role,
-        isBlocked: user.isBlocked,
-      })
+    // The session travels in the HttpOnly cookie set above — never in the URL.
+    // (A token in the query string leaks into browser history, server access
+    // logs and Referer headers.) The client establishes its session after the
+    // redirect by calling GET /api/auth/profile with the cookie.
+    res.redirect(
+      `${returnClient}/sign-in?google=success&redirect=${encodeURIComponent(destination)}`
     );
-
-    res.redirect(`${returnClient}/sign-in?token=${encodeURIComponent(token)}&user=${userJson}&redirect=${encodeURIComponent(destination)}`);
   } catch (error: any) {
     console.error("[Google OAuth Error]:", error);
-    res.redirect(`${returnClient}/sign-in?error=${encodeURIComponent(error.message || "Google authentication failed")}`);
-  }
-}
-
-export async function googleSignIn(req: Request, res: Response): Promise<void> {
-  try {
-    const { email, name, image } = req.body;
-    if (!email) {
-      res.status(400).json({ success: false, message: "Email is required for Google Sign-In" });
-      return;
-    }
-
-    let user = await User.findOne({ email });
-
-    if (user) {
-      if (user.isBlocked) {
-        res.status(403).json({ success: false, message: "Your account has been suspended." });
-        return;
-      }
-      // Update image if newly provided
-      if (image && !user.image) {
-        user.image = image;
-        await user.save();
-      }
-    } else {
-      user = await User.create({
-        name: name || email.split("@")[0],
-        email,
-        image: image || "",
-        role: "customer", // Default customer
-        isBlocked: false,
-        provider: "google",
-      });
-    }
-
-    const token = generateToken({
-      userId: user._id.toString(),
-      email: user.email,
-      role: user.role,
-    });
-
-    // Set secure HTTP-only cookie
-    setAuthCookie(res, token);
-
-    res.status(200).json({
-      success: true,
-      message: "Google authentication successful",
-      token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        image: user.image,
-        phone: user.phone,
-        role: user.role,
-        isBlocked: user.isBlocked,
-      },
-    });
-  } catch (error: any) {
-    res.status(500).json({ success: false, message: "Google sign-in error", error: error.message });
+    res.redirect(`${returnClient}/sign-in?error=${encodeURIComponent("Google authentication failed")}`);
   }
 }
 
@@ -525,7 +530,8 @@ export async function getProfile(req: Request, res: Response): Promise<void> {
       },
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, message: "Error fetching profile", error: error.message });
+    console.error("[Auth] Get profile error:", error);
+    res.status(500).json({ success: false, message: "Error fetching profile" });
   }
 }
 
@@ -539,9 +545,9 @@ export async function updateProfile(req: Request, res: Response): Promise<void> 
     const { name, image, phone } = req.body;
 
     // Security check: User cannot alter role or isBlocked status
-    if (name) req.user.name = name.trim();
+    if (typeof name === "string" && name.trim()) req.user.name = name.trim();
     if (image !== undefined) req.user.image = image;
-    if (phone !== undefined) req.user.phone = phone.trim();
+    if (phone !== undefined && typeof phone === "string") req.user.phone = phone.trim();
 
     await req.user.save();
 
@@ -559,6 +565,7 @@ export async function updateProfile(req: Request, res: Response): Promise<void> 
       },
     });
   } catch (error: any) {
-    res.status(500).json({ success: false, message: "Error updating profile", error: error.message });
+    console.error("[Auth] Update profile error:", error);
+    res.status(500).json({ success: false, message: "Error updating profile" });
   }
 }
