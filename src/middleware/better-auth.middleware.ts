@@ -62,6 +62,17 @@ export async function authenticateBetterAuthToken(token: string) {
       .findOne({ _id: new mongoose.Types.ObjectId(payload.sub) });
     if (baUser) {
       if (baUser.isBlocked) return null;
+      // Sync Better Auth sign-ups (email/Google) into legacy "users" so
+      // Admin user list, overview counts and appointment populate see them.
+      await db.collection("users").updateOne(
+        { _id: baUser._id },
+        { $setOnInsert: { name: baUser.name, email: baUser.email,
+            image: baUser.image || "", phone: baUser.phone || "",
+            role: baUser.role === "admin" ? "admin" : "customer",
+            isBlocked: Boolean(baUser.isBlocked), provider: "better-auth",
+            createdAt: baUser.createdAt || new Date() } },
+        { upsert: true }
+      ).catch(() => {});
       // Shape-compatible with the legacy IUser the controllers expect.
       return {
         _id: baUser._id,

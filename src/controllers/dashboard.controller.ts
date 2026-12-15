@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import mongoose from "mongoose";
 import { User } from "../models/user.model";
 import { Service } from "../models/service.model";
 import { Appointment } from "../models/appointment.model";
@@ -73,7 +74,21 @@ export async function getCustomerOverview(req: Request, res: Response): Promise<
 // ADMIN: Get all customers
 export async function getAllCustomers(req: Request, res: Response): Promise<void> {
   try {
-    const customers = await User.find({ role: "customer" }).sort({ createdAt: -1 });
+    const customers = await User.find({ role: "customer" }).sort({ createdAt: -1 }).lean();
+    // Include Better Auth sign-ups not yet synced into legacy "users".
+    const db = mongoose.connection.db;
+    if (db) {
+      const known = new Set(customers.map((c: any) => String(c._id)));
+      const baUsers = await db.collection("user")
+        .find({ role: { $ne: "admin" } }).sort({ createdAt: -1 }).toArray();
+      for (const u of baUsers) {
+        if (!known.has(String(u._id))) {
+          customers.unshift({ _id: u._id, name: u.name, email: u.email,
+            image: u.image || "", phone: u.phone || "", role: "customer",
+            isBlocked: Boolean(u.isBlocked), createdAt: u.createdAt } as any);
+        }
+      }
+    }
     res.status(200).json({
       success: true,
       count: customers.length,
